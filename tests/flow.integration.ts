@@ -12,18 +12,22 @@ test(
   "HTTP ingestion, SSE replay, concurrent duplicates and Redis fallback",
   { timeout: 180_000 },
   async (t) => {
+    const cleanup: Array<() => unknown> = [];
+    t.after(async () => {
+      for (const dispose of cleanup.reverse()) await dispose();
+    });
     let database = process.env.TEST_DATABASE_URL;
     let redisUrl = process.env.TEST_REDIS_URL;
     if (!database || !redisUrl) {
       const postgres = await new PostgreSqlContainer(
         "postgres:17-alpine",
       ).start();
-      t.after(() => postgres.stop());
+      cleanup.push(() => postgres.stop());
       const redis = await new GenericContainer("redis:8-alpine")
         .withExposedPorts(6379)
         .withWaitStrategy(Wait.forLogMessage("Ready to accept connections"))
         .start();
-      t.after(() => redis.stop());
+      cleanup.push(() => redis.stop());
       database = postgres.getConnectionUri();
       redisUrl = `redis://${redis.getHost()}:${redis.getMappedPort(6379)}`;
     }
@@ -37,7 +41,7 @@ test(
         HOST: "127.0.0.1",
       },
     });
-    t.after(async () => {
+    cleanup.push(async () => {
       if (app.exitCode === null && app.signalCode === null) {
         app.kill();
         await once(app, "exit");
@@ -127,8 +131,10 @@ test(
     assert.equal((await (await post(1, "PLACED")).json()).outcome, "STALE");
 
     const redis = createClient({ url: redisUrl });
+    cleanup.push(() => {
+      if (redis.isOpen) redis.destroy();
+    });
     await redis.connect();
-    t.after(() => redis.destroy());
     const snapshot = () => fetch(order).then((response) => response.json());
     assert.equal((await snapshot()).status, "DELIVERED");
     assert.equal(Number(await redis.hGet("order:" + id, "version")), 4);
