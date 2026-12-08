@@ -1,0 +1,7 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: order-tracking-stream
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ["app:8080"]
